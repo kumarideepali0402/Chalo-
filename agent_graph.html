@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Travelling Agent graph</title>
+<style>
+  body { margin: 0; padding: 16px; font-family: "Segoe UI", sans-serif; background: #fff; color: #111; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  p { margin: 0 0 8px; font-size: 14px; }
+  .legend span { display: inline-block; padding: 2px 10px; margin-right: 6px; border-radius: 4px; border: 1px solid; font-size: 12px; }
+  svg { display: block; width: 100%; max-width: 900px; height: auto; margin: 0 auto; }
+  .edge { fill: none; stroke: #555; stroke-width: 1.5; }
+  .label { font-size: 12px; fill: #333; paint-order: stroke; stroke: #fff; stroke-width: 4px; }
+  .node { cursor: pointer; outline: none; }
+  .node rect { stroke-width: 1.5; }
+  .node:hover rect, .node:focus rect { stroke-width: 3.5; }
+  .node text { font-size: 13px; text-anchor: middle; dominant-baseline: middle; }
+  .day1 { fill: #c8e6c9; stroke: #2e7d32; background: #c8e6c9; border-color: #2e7d32; }
+  .day2 { fill: #bbdefb; stroke: #1565c0; background: #bbdefb; border-color: #1565c0; }
+  .day3 { fill: #ffe0b2; stroke: #e65100; background: #ffe0b2; border-color: #e65100; }
+  .later { fill: #eeeeee; stroke: #757575; background: #eeeeee; border-color: #757575; }
+  #tip { position: fixed; display: none; max-width: 320px; background: #222; color: #fff; padding: 10px 12px;
+         border-radius: 6px; font-size: 13px; line-height: 1.45; pointer-events: none; }
+  #tip b { display: block; margin-bottom: 4px; font-size: 14px; }
+  #tip small { display: block; margin-top: 6px; color: #bbb; }
+</style>
+</head>
+<body>
+<h1>Travelling Agent: final graph</h1>
+<p>Hover over a box (or Tab to it) to see what it does.</p>
+<p class="legend">
+  <span class="day1">Day 1</span><span class="day2">Day 2</span><span class="day3">Day 3</span><span class="later">Later</span>
+</p>
+<svg id="graph" viewBox="0 0 900 1250">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#555"/>
+    </marker>
+  </defs>
+</svg>
+<div id="tip"></div>
+
+<script>
+// [id, label, centre x, centre y, colour, stage, what it does, reads, writes]
+const nodes = [
+  ["start","START",420,30,"later","-","Where every run begins: a new user message enters the graph.","",""],
+  ["ig","input_guardrail",420,110,"later","9","Checks the message for jailbreak or injection attempts, off-topic requests and personal data.","messages","a block flag"],
+  ["refuse","refuse",700,110,"later","9","Politely declines a blocked request and ends the run.","the block reason","messages"],
+  ["mem","load_memory",420,190,"later","8","Loads what is known about this user from earlier sessions: preferences, dietary needs, past trips.","user id, long-term store","preferences"],
+  ["pc","preference_collector",420,270,"day1","1","Turns the chat into structured preferences and works out what is still missing (destination, days, budget). Uses the cheap LLM.","messages, preferences","preferences, missing_info, a question"],
+  ["ask","ask_user",140,270,"day1","1 (interrupt in 6)","Asks for the missing details. At first the run simply ends and waits for your reply; later it pauses with interrupt().","missing_info","messages"],
+  ["ret","retriever",420,350,"later","8","Searches the vector database for facts about the destination and adds them as context, with sources.","preferences","retrieved context"],
+  ["sup","supervisor",420,430,"day2","1, routing in 4","The hub. Decides which specialists still need to run, and moves on to the builder once all results are in.","preferences, tool_results","next_agent"],
+  ["fl","flights subgraph",180,530,"day2","3","A small ReAct loop: the LLM calls the mock flight search, reads the result, and shortlists options.","preferences","tool_results (flights)"],
+  ["ho","hotels subgraph",420,530,"day2","4","Same loop as flights, for places to stay.","preferences","tool_results (hotels)"],
+  ["ac","activities subgraph",660,530,"day2","4","Same loop, for things to do and places to eat.","preferences","tool_results (activities)"],
+  ["ib","itinerary_builder",420,650,"day1","1","Writes the day-by-day Itinerary as structured output. Uses the strong LLM. Also rebuilds after a rejection or a budget cut.","preferences, tool_results, feedback","itinerary"],
+  ["cr","critic",420,730,"day3","7","Reviews timing, variety and fit with the traveller's vibe. Sends weak plans back, at most 3 times.","itinerary, preferences","feedback, iteration_count"],
+  ["wc","weather_checker",420,810,"later","8","Checks the forecast against the planned activities.","itinerary","weather warnings"],
+  ["rp","replanner",700,810,"later","8","When weather spoils the plan, asks the supervisor for replacements. Needs its own retry limit.","weather warnings, itinerary","what to search again"],
+  ["bc","budget_checker",420,890,"day3","7","Adds up the costs and compares them with the budget. Plain code, no LLM.","itinerary, preferences","over or within budget"],
+  ["bo","budget_optimizer",140,890,"day3","7","Picks cheaper options and triggers a rebuild. Needs its own retry limit.","itinerary, tool_results","cheaper choices, a counter"],
+  ["og","output_guardrail",420,970,"later","9","Final safety pass: made-up facts, brand safety, budget feasibility, LLM as judge.","itinerary","pass or errors"],
+  ["ha","human_approval",420,1050,"day3","6","Pauses and shows you the plan. You approve, ask for changes, or cancel.","itinerary","your decision"],
+  ["fin","finalize",420,1130,"day1","1 (memory in 8)","Formats the final plan. Later it also saves your preferences and the trip to memory.","itinerary","messages"],
+  ["end","END",420,1210,"later","-","The run is finished.","",""]
+];
+
+// [path, label, label x, label y]
+const edges = [
+  ["M420,50 V88"], ["M520,110 H600","blocked",560,102], ["M420,132 V168"], ["M420,212 V248"],
+  ["M320,262 H240","info missing",280,254], ["M240,282 H320","reply",280,297],
+  ["M420,292 V328","complete",452,314], ["M420,372 V408"],
+  ["M420,452 V508"], ["M420,480 H180 V508"], ["M420,480 H660 V508","run in parallel",540,474],
+  ["M520,440 H795 V600 H470 V628","all results in",640,594],
+  ["M420,672 V708"], ["M320,730 H265 V665 H320","rejected (max 3)",265,752], ["M420,752 V788","approved",455,774],
+  ["M520,810 H600","bad weather",560,802], ["M800,810 H825 V418 H520"],
+  ["M420,832 V868","ok",438,854], ["M320,890 H240","over",280,882], ["M140,868 V650 H320","rebuild",175,642],
+  ["M420,912 V948","within budget",468,934], ["M420,992 V1028"],
+  ["M420,1072 V1108","approve",452,1094], ["M320,1050 H20 V235 H370 V248","modify",55,1042],
+  ["M520,1050 H850 V1202 H480","cancel",560,1042], ["M420,1152 V1190"], ["M800,110 H880 V1218 H480"]
+];
+
+const svg = document.getElementById("graph");
+const tip = document.getElementById("tip");
+const make = (tag, attrs, parent = svg) => {
+  const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const k in attrs) el.setAttribute(k, attrs[k]);
+  parent.appendChild(el);
+  return el;
+};
+
+// Spoke arrows between supervisor and specialists point both ways: dispatch and results.
+const twoWay = ["M420,452 V508"];
+for (const [d] of edges) {
+  const attrs = { d, class: "edge", "marker-end": "url(#arrow)" };
+  if (twoWay.includes(d)) attrs["marker-start"] = "url(#arrow)";
+  make("path", attrs);
+}
+for (const [, text, x, y] of edges) {
+  if (text) make("text", { x, y, class: "label", "text-anchor": "middle" }).textContent = text;
+}
+
+function show(node, x, y) {
+  const [, label, , , , stage, does, reads, writes] = node;
+  tip.innerHTML = "<b>" + label + "</b>" + does +
+    (reads ? "<small>Reads: " + reads + "<br>Writes: " + writes + "</small>" : "") +
+    (stage !== "-" ? "<small>Stage " + stage + "</small>" : "");
+  tip.style.display = "block";
+  tip.style.left = Math.min(x + 14, innerWidth - tip.offsetWidth - 8) + "px";
+  tip.style.top = (y + 14 + tip.offsetHeight > innerHeight ? y - tip.offsetHeight - 14 : y + 14) + "px";
+}
+const hide = () => tip.style.display = "none";
+
+for (const node of nodes) {
+  const [id, label, x, y, colour] = node;
+  const small = id === "start" || id === "end";
+  const w = small ? 120 : 200;
+  const g = make("g", { class: "node", tabindex: 0 });
+  make("rect", { x: x - w / 2, y: y - 22, width: w, height: 44, rx: small ? 22 : 8, class: colour }, g);
+  make("text", { x, y }, g).textContent = label;
+  g.addEventListener("mousemove", e => show(node, e.clientX, e.clientY));
+  g.addEventListener("mouseleave", hide);
+  g.addEventListener("focus", () => { const r = g.getBoundingClientRect(); show(node, r.right, r.top); });
+  g.addEventListener("blur", hide);
+}
+</script>
+</body>
+</html>

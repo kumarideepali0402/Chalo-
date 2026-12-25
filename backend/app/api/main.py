@@ -1,0 +1,8 @@
+from fastapi import FastAPI
+from app.config import settings
+
+app = FastAPI(title="Travelling Agent")
+
+@app.get("/health")
+def health():
+    return {"status": "ok"}

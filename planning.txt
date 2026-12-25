@@ -1,0 +1,362 @@
+# ADVANCED TRAVELLING AGENT — PLANNING DOC
+# Goal: Learn agentic systems deeply through extensive use of LangGraph
+
+================================================================
+1. FEATURE LIST
+================================================================
+
+--- CORE AI AGENT FEATURES ---
+- Conversational trip planner (multi-turn chat gathering budget, dates, vibe, group size)
+- Multi-agent architecture (flight agent, hotel agent, activity agent, food agent + supervisor)
+- Itinerary generation (day-by-day with timing, travel time, meal breaks)
+- Dynamic re-planning ("it's raining" / "museum closed" -> regenerate that day)
+- RAG over travel data (destination guides, reviews, visa rules, local customs)
+- Personalization memory (past trips, dietary needs, preferences across sessions)
+
+--- BOOKING & LIVE DATA ---
+- Flight search & price tracking (Amadeus / Skyscanner API) with fare-drop alerts
+- Hotel recommendations (budget, amenities, proximity filters)
+- Price comparison & deal detection (is this price historically good?)
+- Visa/passport requirement checker (nationality + destination)
+- Real-time disruption handling (flight delay -> auto-adjust itinerary)
+
+--- PLANNING & UTILITY ---
+- Interactive map view (Mapbox / Google Maps) with route optimization
+- Budget planner (cost breakdown, currency conversion, expense tracking)
+- Weather-aware planning (swap indoor/outdoor activities by forecast)
+- Packing list generator (weather + activities + trip length)
+- Offline mode / exportable PDF itinerary
+- Group trip collaboration (shared itinerary, voting, expense splitting)
+
+--- ADVANCED / STANDOUT FEATURES ---
+- Hidden gems recommender (RAG over local blogs/reviews, not tourist traps)
+- Vibe-based search ("somewhere like Bali but less crowded" via embeddings)
+- Photo-to-destination (upload picture -> identify/suggest similar places)
+- Local events integration (festivals, concerts during your dates)
+- Safety & scam alerts per destination
+- Voice interface for hands-free planning
+- Carbon footprint estimate with eco-friendlier alternatives
+- Post-trip recap (auto-generated travel journal from photos + itinerary)
+
+--- MVP SLICES ---
+V1: Chat planner -> itinerary generation -> map view -> budget breakdown
+V2: RAG + personalization memory + weather-aware re-planning
+V3: Live flight/hotel APIs + price alerts + group collaboration
+
+================================================================
+2. GRAPH-FIRST AGENTIC ARCHITECTURE (LangGraph)
+================================================================
+This project is a learning vehicle for agentic systems. Every feature
+should be expressed as a graph, not a function call chain.
+
+--- LANGGRAPH CONCEPTS TO MASTER (mapped to features) ---
+
+1. StateGraph + TypedDict state
+   - One central TripState: user prefs, budget, itinerary, messages,
+     tool results, errors, next_agent
+   - Learn: state schema design, reducers (add_messages, custom merge)
+
+2. Nodes as agents/tools
+   - Each node = one responsibility: preference_collector, flight_agent,
+     hotel_agent, activity_agent, food_agent, budget_checker,
+     itinerary_builder, weather_checker, replanner
+
+3. Conditional edges (routing)
+   - Route based on state: missing budget? -> ask_user node.
+     Weather bad? -> replanner node. Budget exceeded? -> budget_optimizer.
+
+4. Supervisor pattern (multi-agent orchestration)
+   - supervisor node decides which specialist agent runs next
+   - Agents return results to supervisor, not to each other
+   - Learn: hub-and-spoke vs peer-to-peer agent topologies
+
+5. Subgraphs
+   - Each specialist (flights, hotels) is its own compiled subgraph
+   - Plug subgraphs as nodes in the main graph
+   - Learn: composition, reusable agent modules, state mapping
+
+6. ReAct loop (reason + act)
+   - Tool-calling loop inside specialist agents:
+     think -> call tool (search flights) -> observe -> think again
+   - Learn: tool binding, ToolNode, messages flow
+
+7. Human-in-the-loop (interrupts)
+   - interrupt() before finalizing bookings: "approve this itinerary?"
+   - Learn: interrupt, Command(resume=...), breakpoints, time travel
+
+8. Checkpointers + persistence
+   - SqliteSaver/Postgres checkpointer -> resume conversations across sessions
+   - Learn: thread_id, state snapshots, replay, forking state
+
+9. Short-term vs long-term memory
+   - Short-term: messages in state (checkpointer)
+   - Long-term: user profile store (BaseStore) -> preferences across threads
+   - Learn: InMemoryStore / DB store, namespacing memories per user
+
+10. Streaming
+    - Stream tokens, node updates, and custom events to the UI
+    - Learn: stream_mode="values" / "updates" / "messages" / "custom"
+
+11. RAG node
+    - retriever node: embed query -> vector search -> inject context
+    - Learn: where retrieval sits in a graph (pre-processing vs on-demand tool)
+
+12. Reflection / self-critique loop
+    - critic node reviews itinerary (budget ok? timing realistic? diversity?)
+    - If critic rejects -> loop back to itinerary_builder (max N iterations)
+    - Learn: cycles in graphs, termination conditions
+
+13. Parallel branches (Send API / fan-out)
+    - Search flights + hotels + activities simultaneously
+    - Learn: Send API, map-reduce over agents, merging parallel results
+
+14. Error handling & fallbacks
+    - Tool fails -> retry node -> fallback tool -> graceful message
+    - Learn: error edges, RetryPolicy, fallback routing
+
+15. Structured output
+    - Itinerary as Pydantic model (validated day-by-day plan)
+    - Learn: with_structured_output, output parsing nodes
+
+--- PROPOSED GRAPH TOPOLOGY (main graph) ---
+
+  START
+    |
+    v
+  preference_collector --(missing info)--> ask_user (HITL interrupt) --back-->
+    | (info complete)
+    v
+  supervisor  <-----------------------------------------+
+    | routes via conditional edge                       |
+    |---> flights_subgraph ------+                      |
+    |---> hotels_subgraph -------+--(parallel fan-out)--+
+    |---> activities_subgraph ---+                      |
+    v                                                   |
+  itinerary_builder                                     |
+    |                                                   |
+    v                                                   |
+  critic --(reject)--> itinerary_builder (loop, max 3)  |
+    | (approve)                                         |
+    v                                                   |
+  budget_checker --(over budget)--> budget_optimizer ---+
+    | (within budget)
+    v
+  human_approval (interrupt: approve / modify / cancel)
+    | (approved)
+    v
+  finalize (structured itinerary output + save to memory)
+    |
+    v
+   END
+
+  Side edges:
+  - weather_checker node can trigger replanner -> supervisor (dynamic re-plan)
+  - Any node error -> error_handler -> fallback or graceful END
+
+================================================================
+3. TECH STACK
+================================================================
+- Agent framework: LangGraph + LangChain (Python)
+- LLM: OpenAI / Gemini / Groq (swap-friendly via init_chat_model)
+- Vector DB (RAG): Chroma / Pinecone / pgvector
+- Embeddings: OpenAI text-embedding / HuggingFace
+- Backend API: FastAPI (serve graph via LangGraph Server or custom)
+- Persistence: Postgres (checkpointer) + Store (long-term memory)
+- Frontend: Next.js + Tailwind + Mapbox (chat UI + map + itinerary view)
+- APIs: Amadeus (flights/hotels), OpenWeatherMap, Google Places
+- Observability: LangSmith (trace every node/edge — key for learning)
+
+================================================================
+4. BUILD ORDER (revised — every step leaves the app runnable)
+================================================================
+Core principle: lock the skeleton before the features.
+Spine first: preference_collector -> supervisor -> itinerary_builder
+-> finalize (one cheap LLM, in-memory checkpointer, terminal UI).
+Then grow outward. Never a pile of half-built graphs.
+
+Step 0:  Repo scaffold + Postgres (docker-compose) + LangSmith tracing
+         ON from the very first run + FastAPI + Next.js hello world
+Step 1:  Spine graph in terminal (StateGraph, state, edges)
+Step 2:  Streaming vertical slice: graph -> FastAPI -> Next.js chat UI
+         (UI feedback changes node design — do NOT leave UI until late)
+Step 3:  Flight ReAct agent with MOCKED tool behind TravelTool protocol
+         (ToolNode, ReAct loop, tool binding)
+Step 4:  Supervisor + hotels/activities subgraphs (composition, routing)
+Step 5:  Parallel fan-out + merge results (Send API, map-reduce)
+Step 6:  HITL approval interrupt + Postgres checkpointer persistence
+         + auth (JWT/NextAuth) + per-user memory namespacing
+Step 7:  Critic/reflection loop + budget optimizer cycle
+         (cycles with explicit termination: iteration_count in state
+         + recursion_limit — every cycle needs a visible exit condition)
+Step 8:  RAG node + long-term memory store (BaseStore, TTL, GDPR delete)
+Step 9:  Guardrail nodes (input + output + tool gates) + rate limiting
+Step 10: Eval harness + benchmarking + CI/CD + Docker + staging deploy
+         + observability dashboard + feedback loop -> prod
+
+Deferred to post-MVP: live flight/hotel APIs swap-in (mock -> real
+behind same TravelTool interface), re-planning triggers, voice,
+photo-to-destination, group collaboration.
+
+================================================================
+5. SUCCESS CRITERIA
+================================================================
+- You can explain every node/edge and why it's a graph (not a chain)
+- You can trace a full run in LangSmith and debug state transitions
+- You can swap an agent/tool without touching the rest of the graph
+- You understand: state reducers, routing, cycles, interrupts,
+  persistence, memory, streaming, subgraphs, parallel execution
+
+================================================================
+6. PRODUCTION-GRADE REQUIREMENTS
+================================================================
+
+--- RELIABILITY & RESILIENCE ---
+- Retry policies per node (LangGraph RetryPolicy, exponential backoff on LLM/tool calls)
+- Fallback models (primary LLM fails -> route to secondary, e.g. GPT -> Gemini)
+- Timeouts on all tool nodes (never let an external API hang the graph)
+- Circuit breakers (failing flights API -> cached/mocked response + graceful message)
+- Idempotency for booking-style operations (safe retries, no double execution)
+- Graph recursion limits (hard caps on critic/reflection loops, no infinite token burn)
+
+--- OBSERVABILITY ---
+- LangSmith tracing on every run/node/token/tool call in prod
+- Structured JSON logging with thread_id, user_id, run_id correlation
+- Metrics dashboard: latency per node, token cost per trip plan, tool failure rates
+- Alerting on tool failure spikes or cost-per-request anomalies
+
+--- TESTING & EVALS ---
+- Unit tests: individual nodes with mocked LLMs/tools
+- Graph integration tests: full runs with fixture tool responses
+- LLM evals (LangSmith datasets): golden trip requests -> score itinerary quality,
+  regression-test every prompt change
+- Adversarial input tests: jailbreaks, nonsense input, oversized messages
+- CI pipeline: tests + evals run on every PR
+
+--- SECURITY & SAFETY ---
+- API keys in env/vault only, per-service keys, never in code
+- Pydantic validation on all user input before it enters the graph
+- Prompt injection defense: retrieved web content = untrusted data,
+  guardrail node before tool execution
+- Rate limiting per user (FastAPI middleware + Redis)
+- PII redaction in logs (no raw passport/payment data)
+- Auth via JWT/OAuth (NextAuth); per-user memory namespacing
+  (no user can ever read another user's threads)
+
+--- PERFORMANCE & COST ---
+- Model routing by complexity (cheap model for routing/summarizing,
+  strong model only for itinerary generation)
+- Prompt caching (system prompts + RAG context)
+- Semantic cache (repeat queries like "3 days in Paris under 80k" -> reuse)
+- Streaming everywhere (tokens + node progress to UI)
+- Async everywhere (FastAPI + async tools, parallel fan-out in graph)
+
+--- DATA & STATE ---
+- Postgres checkpointer (not SQLite) for concurrent users
+- Connection pooling + Alembic migrations
+- Long-term memory store with TTL + user-controlled deletion (GDPR hygiene)
+- Vector DB with metadata filtering (filter RAG by destination/date)
+
+--- DEPLOYMENT & DEVOPS ---
+- Docker: containerized API + worker
+- LangGraph Server / LangGraph Platform (or self-hosted graph API)
+- CI/CD via GitHub Actions: lint -> test -> evals -> build -> deploy
+- Staging environment: full graph runs against staging APIs before prod
+- Versioned prompts/graphs (roll back a bad prompt without redeploying)
+- Feature flags for new agents (gradual rollout, e.g. food agent)
+
+--- PRODUCTION NICE-TO-HAVES ---
+- Feedback loop: thumbs up/down on itineraries -> eval dataset -> prompt improvement
+- Cost budget per user/day + kill switch
+- Multi-tenancy-ready separation (SaaS potential)
+
+--- GUARDRAILS (dedicated layer, implemented as graph nodes) ---
+- Input guardrails: jailbreak/injection classifier, off-topic detection,
+  PII detection before user input enters the graph
+- Output guardrails: hallucination check (itinerary cites real places from
+  tool data, never invented), toxicity/brand-safety filter,
+  budget feasibility validator
+- Tool guardrails: allowlist of tool args, human approval gate for any
+  spend/booking action (formalized HITL)
+- LLM-as-judge guardrail node: final safety pass before output reaches user
+- Guardrails as visible graph nodes/edges (traceable in LangSmith,
+  not hidden middleware)
+
+--- EVALUATION HARNESS ---
+- Deterministic run harness: replay any thread_id with recorded tool
+  responses (mocked APIs) -> bugs reproduce exactly
+- Scenario suite: scripted user personas (budget traveler, family,
+  last-minute planner) run end-to-end on every change
+- Component harness: benchmark a single node (e.g. critic) in isolation
+  with fixed inputs
+- Harness runs in CI: PR -> full scenario suite -> pass/fail report
+
+--- BENCHMARKING ---
+- Quality benchmarks: itinerary scores (feasibility, diversity,
+  preference-match) tracked per graph/prompt/model version
+- Cost & latency benchmarks: p50/p95 latency per node, tokens per trip plan,
+  $ per completed plan, compared across model choices
+- Model bake-offs: same golden dataset across GPT/Gemini/Groq ->
+  pick per-node models on data, not vibes
+- Regression gates: PR blocked if quality drops >X% or cost rises >Y%
+- Optional external reference: tau-bench (travel domain agent benchmark)
+
+================================================================
+7. REPO LAYOUT
+================================================================
+travelling-agent/
+├── backend/
+│   ├── graph/
+│   │   ├── state.py            # TripState + reducers
+│   │   ├── main_graph.py       # compiled top-level graph
+│   │   ├── nodes/              # preference_collector, critic, guardrails...
+│   │   ├── subgraphs/          # flights/, hotels/, activities/
+│   │   └── routing.py          # conditional edge functions
+│   ├── tools/                  # amadeus.py, weather.py, places.py
+│   ├── memory/                 # checkpointer + long-term store setup
+│   ├── api/                    # FastAPI routes (chat stream, threads)
+│   ├── evals/                  # LangSmith datasets + scenario suite
+│   └── tests/
+├── frontend/                   # Next.js
+├── docker-compose.yml          # postgres + redis + api
+└── .github/workflows/ci.yml
+
+HARD RULE: nodes never import each other. They communicate ONLY
+through TripState. That is what makes agents swappable.
+
+================================================================
+8. KEY ARCHITECTURAL DECISIONS (make these NOW, not later)
+================================================================
+1. Design TripState on paper FIRST — it is the contract everything
+   depends on: messages, preferences, itinerary (Pydantic model),
+   budget, tool_results, errors, iteration_count, next_agent.
+   Use reducers deliberately: add_messages for messages, custom
+   merge for itinerary patches.
+2. Postgres checkpointer from day 1 (not SQLite). Migrating
+   checkpointers mid-project is painful; docker-compose makes
+   Postgres trivial.
+3. LangSmith tracing on from the first run — debugging state
+   transitions without traces is guesswork.
+4. ALL external APIs behind one TravelTool protocol with a fake
+   fixture-returning implementation. Unblocks evals, CI, and the
+   replay harness for free. Real APIs swap in without graph changes.
+5. Cheap/expensive model split early: small model for routing,
+   summarizing, guardrails; strong model only for itinerary
+   generation. Learn model routing AND keep iteration costs sane.
+6. Golden dataset early: 10–15 scripted trip requests eyeballed
+   after every change, even before the formal eval harness exists.
+7. Build a state inspector debug page early (raw TripState after
+   each node) — best learning tool; you SEE reducers, merges, and
+   routing decisions happen.
+
+================================================================
+9. BUILD PRINCIPLES
+================================================================
+- Every step in the build order leaves the app runnable.
+- Every feature is a graph (nodes + edges), never a function chain.
+- Every cycle has a hard termination condition (iteration_count +
+  recursion_limit) — no infinite token burn, ever.
+- Every external call is mocked first, real second, behind the same
+  interface.
+- Every change is verified against the golden dataset before merging.
+- Vertical slices over horizontal layers: one thin end-to-end flow
+  beats five finished layers that never connect.
