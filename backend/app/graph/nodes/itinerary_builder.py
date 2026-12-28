@@ -5,7 +5,23 @@ from app.graph.state import TripState, Itinerary
 
 def itinerary_builder(state: TripState) -> dict:
     prefs = state["preferences"]
-    system = SystemMessage(content=f"Plan a {prefs.num_days}-day trip to {prefs.destination} within a budget of {prefs.budget} in {prefs.currency or 'INR'} as per their vibe {prefs.vibe or 'balanced'} and dietary needs {prefs.dietary_needs or 'none'}. give exactly that many days, with an estimated cost for each activity, and keep the total within the budget.")
+    results = state.get("tool_results", {})
+    system = SystemMessage(content=(
+        f"Plan a {prefs.num_days}-day trip to {prefs.destination} "
+        f"within a budget of {prefs.budget} {prefs.currency or 'INR'}. "
+        f"Trip style: {prefs.vibe or 'balanced'}. "
+        f"Dietary needs: {prefs.dietary_needs or 'none'}. "
+        f"Number of travellers: {prefs.group_size or 1}.\n\n"
+        f"Flight options:\n{results.get('flights', 'none')}\n\n"
+        f"Hotel options:\n{results.get('hotels', 'none')}\n\n"
+        f"Activity options:\n{results.get('activities', 'none')}\n\n"
+        "Choose flights and a hotel only from the options above. "
+        "Flight prices are per person and one way. Hotel prices are per room per night. "
+        "List the flight and the hotel check-in as activities on day 1. "
+        "Give exactly the requested number of days, with an estimated cost for each activity. "
+        "Include flight and hotel costs in total_estimated_cost, "
+        "and keep the total within the budget."
+    ))
     llm = get_strong_llm().with_structured_output(Itinerary)
     itinerary = llm.invoke([system] + state["messages"])
 
