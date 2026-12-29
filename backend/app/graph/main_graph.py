@@ -8,6 +8,8 @@ from app.graph.routing import route_after_preferences, route_after_budget
 from app.graph.nodes.specialists import flights_node, hotels_node, activity_node
 from app.graph.nodes.human_approval import human_approval
 from app.graph.nodes.budget_checker import budget_checker
+from app.graph.nodes.budget_optimizer import budget_optimizer
+
 
 
 
@@ -24,6 +26,8 @@ def build_graph():
     builder.add_node("activities", activity_node)
     builder.add_node("human_approval", human_approval)
     builder.add_node("budget_checker", budget_checker)
+    builder.add_node("budget_optimizer", budget_optimizer)
+
 
 
 
@@ -31,7 +35,8 @@ def build_graph():
     builder.add_conditional_edges("preference_collector", route_after_preferences, ["flights", "hotels", "activities", END])
     builder.add_edge(["flights", "hotels", "activities"], "itinerary_builder")
     builder.add_edge("itinerary_builder", "budget_checker")
-    builder.add_conditional_edges("budget_checker", route_after_budget,["human_approval", "itinerary_builder" ] )
+    builder.add_conditional_edges("budget_checker", route_after_budget,["human_approval", "budget_optimizer" ] )
+    builder.add_edge("budget_optimizer", "itinerary_builder")
 
     builder.add_edge("finalize", END)
     return builder.compile(checkpointer=InMemorySaver())
