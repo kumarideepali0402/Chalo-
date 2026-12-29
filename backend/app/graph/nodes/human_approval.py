@@ -7,7 +7,10 @@ from app.graph.state import TripState
 
 def human_approval(state: TripState) -> Command[Literal["finalize", "preference_collector", "__end__"]]:
     answer = interrupt({
-        "question": "Type 'approve', 'cancel', or describe the change you want",
+               "question": (
+            ("WARNING: this plan is over your budget.\n" if state.get("budget_feedback") else "")
+            + "Type 'approve', 'cancel', or describe the change you want"
+        ),
         "itinerary": state["itinerary"].model_dump()
     })
 

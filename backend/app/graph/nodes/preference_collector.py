@@ -40,7 +40,9 @@ def preference_collector(state: TripState) -> dict:
      missing =compute_missing(combined_preferences)
 
      update =  {"preferences": extracted,
-             "missing_info": missing}
+             "missing_info": missing,
+             "budget_feedback": None,
+             "revision_count": 0}
 
      if missing: 
           update["messages"] = [AIMessage(content=build_question(missing))]

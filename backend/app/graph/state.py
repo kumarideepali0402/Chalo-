@@ -25,5 +25,8 @@ class TripState(TypedDict):
     missing_info: list[str]
     itinerary: Itinerary | None
     tool_results: Annotated[dict, merge_results]
+    budget_feedback: str | None
+    revision_count: int
+    
     
 

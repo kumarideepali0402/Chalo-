@@ -23,7 +23,10 @@ def itinerary_builder(state: TripState) -> dict:
         "The flight cost is price x travellers x 2 (return). "
         "The hotel check-in cost is price x rooms x nights. "
         "Never put 0 for the flight or the hotel. "
-        "Keep the total within the budget."
+                "Keep the total within the budget by choosing cheaper options or fewer paid activities. "
+        "Never lower a listed price or leave out flights, hotel or meals to fit. "
+        "If the trip cannot fit, show the real cost even though it is over budget."
+        f"\n\n{state.get('budget_feedback') or ''}"
     ))
     llm = get_strong_llm().with_structured_output(Itinerary)
     itinerary = llm.invoke([system] + state["messages"])
