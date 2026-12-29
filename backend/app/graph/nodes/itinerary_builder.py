@@ -19,10 +19,16 @@ def itinerary_builder(state: TripState) -> dict:
         "Flight prices are per person and one way. Hotel prices are per room per night. "
         "List the flight and the hotel check-in as activities on day 1. "
         "Give exactly the requested number of days, with an estimated cost for each activity. "
-        "Include flight and hotel costs in total_estimated_cost, "
-        "and keep the total within the budget."
+        "Each estimated_cost is the total for all travellers. "
+        "The flight cost is price x travellers x 2 (return). "
+        "The hotel check-in cost is price x rooms x nights. "
+        "Never put 0 for the flight or the hotel. "
+        "Keep the total within the budget."
     ))
     llm = get_strong_llm().with_structured_output(Itinerary)
     itinerary = llm.invoke([system] + state["messages"])
+    itinerary.total_estimated_cost = sum(
+     a.estimated_cost for day in itinerary.days for a in day.activities
+    )
 
     return {"itinerary": itinerary}
